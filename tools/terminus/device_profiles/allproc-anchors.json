@@ -15,6 +15,10 @@
       "allproc": "0xfffffff00acc0200",
       "source": "Upstream Terminus demo rc_compat.m (runtime-resolved on iPhone12,8)"
     },
+    "iphone18,1-24A446": {
+      "allproc": "0xfffffe000b79c840",
+      "source": "XPF on the shared iPhone18,1/iPhone18,2 27.0.1 24A446 kernelcache"
+    },
     "iphone18,2-24A446": {
       "allproc": "0xfffffe000b79c840",
       "source": "XPF on the exact iPhone18,2 27.0.1 24A446 kernelcache"
