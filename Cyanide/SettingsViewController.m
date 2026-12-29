@@ -43,6 +43,7 @@
 #import "tweaks/darksword_tweaks.h"
 #import "tweaks/darksword_drag.h"
 #import "tweaks/anim_sniffer.h"
+#import "tweaks/ios18_anim.h"
 #import "tweaks/darksword_ota.h"
 #import "tweaks/supervision.h"
 #import "tweaks/darksword_layout.h"
@@ -10172,10 +10173,92 @@ static void settings_schedule_live_apply_for_key(NSString *key)
 
 static NSString * const kSettingsVerboseLoggingEnabled = @"VerboseLoggingEnabled";
 
+static NSString * const kSettingsIOS18AnimDisableGlassHighlight   = @"IOS18AnimDisableGlassHighlight";
+static NSString * const kSettingsIOS18AnimDisableRoundSwipeUp     = @"IOS18AnimDisableRoundSwipeUp";
+static NSString * const kSettingsIOS18AnimDisableMorphWithZoom    = @"IOS18AnimDisableMorphWithZoom";
+static NSString * const kSettingsIOS18AnimWallpaperScaleInApp     = @"IOS18AnimWallpaperScaleInApp";
+static NSString * const kSettingsIOS18AnimWallpaperScaleResponse  = @"IOS18AnimWallpaperScaleResponse";
+static NSString * const kSettingsIOS18AnimWallpaperScaleDamping   = @"IOS18AnimWallpaperScaleDamping";
+static NSString * const kSettingsIOS18AnimBackdropBlurResponse    = @"IOS18AnimBackdropBlurResponse";
+static NSString * const kSettingsIOS18AnimBackdropBlurDamping     = @"IOS18AnimBackdropBlurDamping";
+static NSString * const kSettingsIOS18AnimHomeScreenBlurInApp     = @"IOS18AnimHomeScreenBlurInApp";
+static NSString * const kSettingsIOS18AnimCenterZoomInitialBlur   = @"IOS18AnimCenterZoomInitialBlur";
+static NSString * const kSettingsIOS18AnimGenieCenterRowResponse  = @"IOS18AnimGenieCenterRowResponse";
+static NSString * const kSettingsIOS18AnimGenieEdgeRowResponse    = @"IOS18AnimGenieEdgeRowResponse";
+static NSString * const kSettingsIOS18AnimGenieCornerToAppDelay   = @"IOS18AnimGenieCornerToAppDelay";
+static NSString * const kSettingsIOS18AnimGenieCornerToHomeDelay  = @"IOS18AnimGenieCornerToHomeDelay";
+static NSString * const kSettingsIOS18AnimAppToSwitcherCornerResp = @"IOS18AnimAppToSwitcherCornerResp";
+static NSString * const kSettingsIOS18AnimIconFadeInResponse      = @"IOS18AnimIconFadeInResponse";
+
+static IOS18AnimConfig settings_ios18_anim_config_from_defaults(NSUserDefaults *d)
+{
+    IOS18AnimConfig cfg;
+    ios18_anim_preset_ios18(&cfg);
+    if ([d objectForKey:kSettingsIOS18AnimDisableGlassHighlight])   cfg.disableGlassHighlight       = [d boolForKey:kSettingsIOS18AnimDisableGlassHighlight];
+    if ([d objectForKey:kSettingsIOS18AnimDisableRoundSwipeUp])     cfg.disableRoundCornersSwipeUp  = [d boolForKey:kSettingsIOS18AnimDisableRoundSwipeUp];
+    if ([d objectForKey:kSettingsIOS18AnimDisableMorphWithZoom])    cfg.disableMorphWithZoom        = [d boolForKey:kSettingsIOS18AnimDisableMorphWithZoom];
+    if ([d objectForKey:kSettingsIOS18AnimWallpaperScaleInApp])     cfg.wallpaperScaleInApp         = [d doubleForKey:kSettingsIOS18AnimWallpaperScaleInApp];
+    if ([d objectForKey:kSettingsIOS18AnimWallpaperScaleResponse])  cfg.wallpaperScaleResponse      = [d doubleForKey:kSettingsIOS18AnimWallpaperScaleResponse];
+    if ([d objectForKey:kSettingsIOS18AnimWallpaperScaleDamping])   cfg.wallpaperScaleDamping       = [d doubleForKey:kSettingsIOS18AnimWallpaperScaleDamping];
+    if ([d objectForKey:kSettingsIOS18AnimBackdropBlurResponse])    cfg.backdropBlurResponse        = [d doubleForKey:kSettingsIOS18AnimBackdropBlurResponse];
+    if ([d objectForKey:kSettingsIOS18AnimBackdropBlurDamping])     cfg.backdropBlurDamping         = [d doubleForKey:kSettingsIOS18AnimBackdropBlurDamping];
+    if ([d objectForKey:kSettingsIOS18AnimHomeScreenBlurInApp])     cfg.homeScreenBlurInApp         = [d doubleForKey:kSettingsIOS18AnimHomeScreenBlurInApp];
+    if ([d objectForKey:kSettingsIOS18AnimCenterZoomInitialBlur])   cfg.centerZoomInitialBlur       = [d doubleForKey:kSettingsIOS18AnimCenterZoomInitialBlur];
+    if ([d objectForKey:kSettingsIOS18AnimGenieCenterRowResponse])  cfg.genieCenterRowResponse      = [d doubleForKey:kSettingsIOS18AnimGenieCenterRowResponse];
+    if ([d objectForKey:kSettingsIOS18AnimGenieEdgeRowResponse])    cfg.genieEdgeRowResponse        = [d doubleForKey:kSettingsIOS18AnimGenieEdgeRowResponse];
+    if ([d objectForKey:kSettingsIOS18AnimGenieCornerToAppDelay])   cfg.genieCornerToAppDelay       = [d doubleForKey:kSettingsIOS18AnimGenieCornerToAppDelay];
+    if ([d objectForKey:kSettingsIOS18AnimGenieCornerToHomeDelay])  cfg.genieCornerToHomeDelay      = [d doubleForKey:kSettingsIOS18AnimGenieCornerToHomeDelay];
+    if ([d objectForKey:kSettingsIOS18AnimAppToSwitcherCornerResp]) cfg.appToSwitcherCornerResponse = [d doubleForKey:kSettingsIOS18AnimAppToSwitcherCornerResp];
+    if ([d objectForKey:kSettingsIOS18AnimIconFadeInResponse])      cfg.iconFadeInResponse          = [d doubleForKey:kSettingsIOS18AnimIconFadeInResponse];
+    return cfg;
+}
+
+static void settings_ios18_anim_write_preset_to_defaults(NSUserDefaults *d, BOOL stock)
+{
+    IOS18AnimConfig cfg;
+    if (stock) ios18_anim_preset_stock(&cfg);
+    else       ios18_anim_preset_ios18(&cfg);
+    [d setBool:cfg.disableGlassHighlight         forKey:kSettingsIOS18AnimDisableGlassHighlight];
+    [d setBool:cfg.disableRoundCornersSwipeUp    forKey:kSettingsIOS18AnimDisableRoundSwipeUp];
+    [d setBool:cfg.disableMorphWithZoom          forKey:kSettingsIOS18AnimDisableMorphWithZoom];
+    [d setDouble:cfg.wallpaperScaleInApp         forKey:kSettingsIOS18AnimWallpaperScaleInApp];
+    [d setDouble:cfg.wallpaperScaleResponse      forKey:kSettingsIOS18AnimWallpaperScaleResponse];
+    [d setDouble:cfg.wallpaperScaleDamping       forKey:kSettingsIOS18AnimWallpaperScaleDamping];
+    [d setDouble:cfg.backdropBlurResponse        forKey:kSettingsIOS18AnimBackdropBlurResponse];
+    [d setDouble:cfg.backdropBlurDamping         forKey:kSettingsIOS18AnimBackdropBlurDamping];
+    [d setDouble:cfg.homeScreenBlurInApp         forKey:kSettingsIOS18AnimHomeScreenBlurInApp];
+    [d setDouble:cfg.centerZoomInitialBlur       forKey:kSettingsIOS18AnimCenterZoomInitialBlur];
+    [d setDouble:cfg.genieCenterRowResponse      forKey:kSettingsIOS18AnimGenieCenterRowResponse];
+    [d setDouble:cfg.genieEdgeRowResponse        forKey:kSettingsIOS18AnimGenieEdgeRowResponse];
+    [d setDouble:cfg.genieCornerToAppDelay       forKey:kSettingsIOS18AnimGenieCornerToAppDelay];
+    [d setDouble:cfg.genieCornerToHomeDelay      forKey:kSettingsIOS18AnimGenieCornerToHomeDelay];
+    [d setDouble:cfg.appToSwitcherCornerResponse forKey:kSettingsIOS18AnimAppToSwitcherCornerResp];
+    [d setDouble:cfg.iconFadeInResponse          forKey:kSettingsIOS18AnimIconFadeInResponse];
+    [d synchronize];
+}
+
 void settings_register_defaults(void)
 {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    IOS18AnimConfig i18Def;
+    ios18_anim_preset_ios18(&i18Def);
     [defaults registerDefaults:@{
+        kSettingsIOS18AnimDisableGlassHighlight:   @(i18Def.disableGlassHighlight),
+        kSettingsIOS18AnimDisableRoundSwipeUp:     @(i18Def.disableRoundCornersSwipeUp),
+        kSettingsIOS18AnimDisableMorphWithZoom:    @(i18Def.disableMorphWithZoom),
+        kSettingsIOS18AnimWallpaperScaleInApp:     @(i18Def.wallpaperScaleInApp),
+        kSettingsIOS18AnimWallpaperScaleResponse:  @(i18Def.wallpaperScaleResponse),
+        kSettingsIOS18AnimWallpaperScaleDamping:   @(i18Def.wallpaperScaleDamping),
+        kSettingsIOS18AnimBackdropBlurResponse:    @(i18Def.backdropBlurResponse),
+        kSettingsIOS18AnimBackdropBlurDamping:     @(i18Def.backdropBlurDamping),
+        kSettingsIOS18AnimHomeScreenBlurInApp:     @(i18Def.homeScreenBlurInApp),
+        kSettingsIOS18AnimCenterZoomInitialBlur:   @(i18Def.centerZoomInitialBlur),
+        kSettingsIOS18AnimGenieCenterRowResponse:  @(i18Def.genieCenterRowResponse),
+        kSettingsIOS18AnimGenieEdgeRowResponse:    @(i18Def.genieEdgeRowResponse),
+        kSettingsIOS18AnimGenieCornerToAppDelay:   @(i18Def.genieCornerToAppDelay),
+        kSettingsIOS18AnimGenieCornerToHomeDelay:  @(i18Def.genieCornerToHomeDelay),
+        kSettingsIOS18AnimAppToSwitcherCornerResp: @(i18Def.appToSwitcherCornerResponse),
+        kSettingsIOS18AnimIconFadeInResponse:      @(i18Def.iconFadeInResponse),
         // pe_v1 (stored as 1) stays the default. pe_v2 looked better over 44
         // fresh chain runs on iPhone17,2 / iOS 18.5 22F76 — 12/21 acquired
         // against 10/23, 5/21 panics against 9/23 — but neither gap is
@@ -16161,6 +16244,58 @@ static NSString * const kGlassChoicePrefix = @"GlassChoice.";
     });
 }
 
+- (void)performIOS18AnimRestore:(BOOL)restoreStock
+{
+    IOS18AnimConfig cfg = settings_ios18_anim_config_from_defaults([NSUserDefaults standardUserDefaults]);
+    [self presentActivityLogWithCompletion:^{
+        log_user("[I18ANIM] Preparing SpringBoard channel (%s)...\n",
+                 restoreStock ? "restore stock" : "apply");
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            if (!settings_try_claim_actions_lock("App Animations (iOS 18)",
+                                                 "[I18ANIM] Another action is already running.")) {
+                settings_post_actions_complete_async(NO, @"Another action is already running.");
+                return;
+            }
+            BOOL ok = NO;
+            NSString *summary = nil;
+            @try {
+                if (!settings_ensure_kexploit_for_read()) {
+                    summary = @"Kernel access unavailable.";
+                    log_user("[I18ANIM] Failed: kernel access unavailable.\n");
+                } else {
+                    @synchronized (settings_rc_lock()) {
+                        if (!settings_ensure_springboard_remote_call_locked()) {
+                            summary = @"Could not open SpringBoard channel.";
+                            log_user("[I18ANIM] Failed: SpringBoard channel unavailable.\n");
+                        } else {
+                            @try {
+                                if (restoreStock) {
+                                    ok = ios18_anim_restore_stock_in_session(&summary);
+                                } else {
+                                    ok = ios18_anim_apply_in_session(&cfg, &summary);
+                                }
+                            } @finally {
+                                settings_close_springboard_session_locked("App Animations (iOS 18) done");
+                            }
+                        }
+                    }
+                }
+            } @finally {
+                settings_release_actions_lock();
+            }
+            settings_post_actions_complete_async(ok, summary ?: (ok ? @"Done." : @"Failed."));
+        });
+    }];
+}
+
+- (void)runIOS18AnimRestore:(BOOL)restoreStock
+{
+    __weak typeof(self) weakSelf = self;
+    settings_ensure_explicit_krw_async(self, @"App Animations (iOS 18)", ^(BOOL ready) {
+        if (ready) [weakSelf performIOS18AnimRestore:restoreStock];
+    });
+}
+
 - (void)runLockScreenDurationRead
 {
     settings_show_activity_progress(@"Lock Screen Duration", @"Reading the current value…", 60.0);
@@ -17170,6 +17305,103 @@ static NSUInteger settings_tab_index_for_title(UITabBarController *tab, NSString
     ];
 }
 
+- (NSArray<NSDictionary *> *)ios18AnimRows
+{
+    IOS18AnimConfig i18Def;
+    ios18_anim_preset_ios18(&i18Def);
+    NSDictionary *(^numRow)(NSString *, NSString *, NSString *, double, double, double, NSInteger, double) =
+        ^NSDictionary *(NSString *key, NSString *title, NSString *sub,
+                        double minV, double maxV, double stepV, NSInteger prec, double defV) {
+            return @{ @"kind": @"number", @"key": key, @"title": title, @"subtitle": sub,
+                      @"min": @(minV), @"max": @(maxV), @"step": @(stepV),
+                      @"precision": @(prec), @"default": @(defV) };
+        };
+    NSDictionary *(^togRow)(NSString *, NSString *, NSString *) =
+        ^NSDictionary *(NSString *key, NSString *title, NSString *sub) {
+            return @{ @"kind": @"toggle", @"switch": key, @"key": key,
+                      @"title": title, @"subtitle": sub };
+        };
+    return @[
+        @{ @"kind": @"button", @"action": @"i18anim-apply",
+           @"requiresKRW": @YES,
+           @"title": @"Apply iOS 18 Animations (Live)",
+           @"subtitle": @"RAM-only: writes all knobs below in one SpringBoard session. Originals saved for Restore Stock." },
+        @{ @"kind": @"button", @"action": @"i18anim-restore",
+           @"requiresKRW": @YES,
+           @"title": @"Restore Stock Animations",
+           @"subtitle": @"Reverts every saved ivar and supportsGlassHighlight IMP for the current SpringBoard PID." },
+        @{ @"kind": @"button", @"action": @"i18anim-preset-ios18",
+           @"title": @"Load iOS 18 Preset Values",
+           @"subtitle": @"Fills the fields below with the iOS 18-style starting values (does not touch SpringBoard)." },
+        @{ @"kind": @"button", @"action": @"i18anim-preset-stock",
+           @"title": @"Load Stock iOS 27 Values",
+           @"subtitle": @"Fills the fields below with verified stock 24A446 values (does not touch SpringBoard)." },
+
+        togRow(kSettingsIOS18AnimDisableGlassHighlight,
+               @"Disable Glass Highlight",
+               @"Hooks SBFullScreenToHomeIconZoomSwitcherModifier.supportsGlassHighlight -> NO."),
+        togRow(kSettingsIOS18AnimDisableRoundSwipeUp,
+               @"Disable Swipe-Up Corner Round",
+               @"Sets _shouldRoundCornersDuringSwipeUp = NO (stock YES)."),
+        togRow(kSettingsIOS18AnimDisableMorphWithZoom,
+               @"Disable Morph With Zoom",
+               @"Sets accelerated suspend _morphWithZoom = NO (stock YES)."),
+
+        numRow(kSettingsIOS18AnimWallpaperScaleInApp,
+               @"Wallpaper Scale in App",
+               @"Stock 1.00, iOS 18 preset 1.10 (matches switcher zoom).",
+               1.00, 1.30, 0.01, 2, i18Def.wallpaperScaleInApp),
+        numRow(kSettingsIOS18AnimWallpaperScaleResponse,
+               @"Wallpaper Scale Response",
+               @"Stock 0.750, iOS 18 preset 0.360 (faster wallpaper zoom).",
+               0.05, 1.50, 0.01, 3, i18Def.wallpaperScaleResponse),
+        numRow(kSettingsIOS18AnimWallpaperScaleDamping,
+               @"Wallpaper Scale Damping",
+               @"Stock 1.300, iOS 18 preset 1.000.",
+               0.30, 2.00, 0.05, 3, i18Def.wallpaperScaleDamping),
+        numRow(kSettingsIOS18AnimBackdropBlurResponse,
+               @"Backdrop Blur Response",
+               @"Stock 0.574, iOS 18 preset 0.220 (unblurs earlier).",
+               0.05, 1.50, 0.01, 3, i18Def.backdropBlurResponse),
+        numRow(kSettingsIOS18AnimBackdropBlurDamping,
+               @"Backdrop Blur Damping",
+               @"Stock 0.776, iOS 18 preset 1.000 (removes overshoot).",
+               0.30, 2.00, 0.05, 3, i18Def.backdropBlurDamping),
+        numRow(kSettingsIOS18AnimHomeScreenBlurInApp,
+               @"Home Blur in App",
+               @"Stock 1.000, iOS 18 preset 0.500 (lower = clearer backdrop).",
+               0.00, 1.50, 0.05, 3, i18Def.homeScreenBlurInApp),
+        numRow(kSettingsIOS18AnimCenterZoomInitialBlur,
+               @"Center Zoom Initial Blur",
+               @"Stock 44.0, iOS 18 preset 10.0.",
+               0.0, 80.0, 1.0, 1, i18Def.centerZoomInitialBlur),
+        numRow(kSettingsIOS18AnimGenieCenterRowResponse,
+               @"Genie Center Launch Response",
+               @"Stock 0.240, iOS 18 preset 0.336 (matches classic zoomUp).",
+               0.05, 1.00, 0.005, 3, i18Def.genieCenterRowResponse),
+        numRow(kSettingsIOS18AnimGenieEdgeRowResponse,
+               @"Genie Edge Launch Response",
+               @"Stock 0.240, iOS 18 preset 0.336 (matches classic zoomUp).",
+               0.05, 1.00, 0.005, 3, i18Def.genieEdgeRowResponse),
+        numRow(kSettingsIOS18AnimGenieCornerToAppDelay,
+               @"Genie Corner->App Delay",
+               @"Stock 0.060, iOS 18 preset 0.000.",
+               0.00, 0.50, 0.005, 3, i18Def.genieCornerToAppDelay),
+        numRow(kSettingsIOS18AnimGenieCornerToHomeDelay,
+               @"Genie Corner->Home Delay",
+               @"Stock 0.120, iOS 18 preset 0.000.",
+               0.00, 0.50, 0.005, 3, i18Def.genieCornerToHomeDelay),
+        numRow(kSettingsIOS18AnimAppToSwitcherCornerResp,
+               @"Swipe-Up Corner Response",
+               @"Stock 0.531, iOS 18 preset 0.200.",
+               0.05, 1.20, 0.01, 3, i18Def.appToSwitcherCornerResponse),
+        numRow(kSettingsIOS18AnimIconFadeInResponse,
+               @"Icon Fade-In Response",
+               @"Stock 0.500, iOS 18 preset 0.240 (crisper icon return).",
+               0.05, 1.20, 0.01, 3, i18Def.iconFadeInResponse),
+    ];
+}
+
 - (NSArray<NSDictionary *> *)dragCoefficientRows
 {
     return @[
@@ -17808,6 +18040,7 @@ static const NSInteger kPasscodePreviewRow = 1;
         case SectionDarkSwordTweaks: return self.darkSwordTweakRows;
         case SectionDragCoefficient: return self.dragCoefficientRows;
         case SectionAnimSniffer:     return self.animSnifferRows;
+        case SectionIOS18Anim:       return self.ios18AnimRows;
         case SectionLayoutExtras: return self.layoutExtrasRows;
         case SectionLockScreenDuration: return self.lockScreenDurationRows;
         case SectionOTA:       return self.otaRows;
@@ -17870,6 +18103,7 @@ static const NSInteger kPasscodePreviewRow = 1;
         @{ @"title": @"RepoTweaks",         @"icon": @"tray.and.arrow.down.fill",            @"color": [UIColor systemBlueColor],   @"section": @(SectionRepoTweaks) },
         @{ @"title": @"Powercuff",          @"icon": @"bolt.slash.fill",                     @"color": [UIColor systemOrangeColor], @"section": @(SectionPowercuff) },
         @{ @"title": @"Drag Coefficient",   @"icon": @"dial.medium.fill",                    @"color": [UIColor systemIndigoColor], @"section": @(SectionDragCoefficient) },
+        @{ @"title": @"App Animations (iOS 18)", @"icon": @"sparkles.rectangle.stack",     @"color": [UIColor systemPinkColor],   @"section": @(SectionIOS18Anim) },
         @{ @"title": @"Animation Sniffer",  @"icon": @"waveform.path.ecg",                   @"color": [UIColor systemTealColor],   @"section": @(SectionAnimSniffer) },
         @{ @"title": @"Home Layout Extras", @"icon": @"square.dashed.inset.filled",          @"color": [UIColor systemPurpleColor], @"section": @(SectionLayoutExtras) },
         @{ @"title": @"Lock Screen Duration", @"icon": @"lock.rectangle.on.rectangle",       @"color": [UIColor systemIndigoColor], @"section": @(SectionLockScreenDuration) },
@@ -18149,6 +18383,9 @@ static BOOL settings_is_mte_hidden_tool(NSDictionary *row)
     }
     if (s == SectionAnimSniffer) {
         return @"Read-only SpringBoard runtime inspector. Dumps live animation settings, ivar values, and matching methods to Documents/sb_anim_sniff.txt without modifying SpringBoard.";
+    }
+    if (s == SectionIOS18Anim) {
+        return @"RAM-only app open/close animation tweaker for iOS 27. All changes revert automatically on respring/reboot or via Restore Stock Animations. Cyanide Beta 5 allows one SpringBoard session per launch; reopen Cyanide before applying edited values a second time.";
     }
     if (s == SectionLockScreenDuration) {
         return @"Extends the lock screen's own dim-then-sleep timer (separate from Settings > Auto-Lock) so you get more time to read notifications. Type the exact seconds, then tap Apply — it writes the SpringBoard preference SBMinimumLockscreenIdleTime (a global floor) and offers a respring to apply it. Like OTA Updates it is a manual action; the value persists across respring and reboot. Tap Remove to restore stock. Run the chain at least once first so kernel access is active.";
@@ -22839,6 +23076,32 @@ void cyanide_present_contact(UIViewController *host)
             }
             if ([action isEqualToString:@"anim-sniff-share"]) {
                 [self shareLastAnimSnifferDump];
+                return;
+            }
+        }
+        return;
+    }
+
+    if (indexPath.section == SectionIOS18Anim) {
+        NSArray<NSDictionary *> *rows = [self rowsForSection:SectionIOS18Anim];
+        if (indexPath.row < (NSInteger)rows.count) {
+            NSString *action = rows[indexPath.row][@"action"];
+            if ([action isEqualToString:@"i18anim-apply"]) {
+                [self runIOS18AnimRestore:NO];
+                return;
+            }
+            if ([action isEqualToString:@"i18anim-restore"]) {
+                [self runIOS18AnimRestore:YES];
+                return;
+            }
+            if ([action isEqualToString:@"i18anim-preset-ios18"]) {
+                settings_ios18_anim_write_preset_to_defaults([NSUserDefaults standardUserDefaults], NO);
+                [self reloadSectionOrAll:SectionIOS18Anim];
+                return;
+            }
+            if ([action isEqualToString:@"i18anim-preset-stock"]) {
+                settings_ios18_anim_write_preset_to_defaults([NSUserDefaults standardUserDefaults], YES);
+                [self reloadSectionOrAll:SectionIOS18Anim];
                 return;
             }
         }
