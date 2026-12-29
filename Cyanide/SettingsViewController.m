@@ -42,6 +42,7 @@
 #import "tweaks/axonlite.h"
 #import "tweaks/darksword_tweaks.h"
 #import "tweaks/darksword_drag.h"
+#import "tweaks/anim_sniffer.h"
 #import "tweaks/darksword_ota.h"
 #import "tweaks/supervision.h"
 #import "tweaks/darksword_layout.h"
@@ -16090,6 +16091,76 @@ static NSString * const kGlassChoicePrefix = @"GlassChoice.";
     });
 }
 
+- (void)shareLastAnimSnifferDump
+{
+    NSString *path = anim_sniffer_report_path();
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm fileExistsAtPath:path]) {
+        UIAlertController *ac = [UIAlertController
+            alertControllerWithTitle:@"Animation Sniffer"
+                             message:@"No dump saved yet. Run Fast or Deep sniff first."
+                      preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        settings_present_controller(ac, self);
+        return;
+    }
+    NSURL *url = [NSURL fileURLWithPath:path];
+    UIActivityViewController *vc = [[UIActivityViewController alloc] initWithActivityItems:@[url]
+                                                                     applicationActivities:nil];
+    UIPopoverPresentationController *popover = vc.popoverPresentationController;
+    if (popover) {
+        popover.sourceView = self.view;
+        popover.sourceRect = self.view.bounds;
+    }
+    [self presentViewController:vc animated:YES completion:nil];
+}
+
+- (void)performAnimSnifferDeep:(BOOL)deep
+{
+    [self presentActivityLogWithCompletion:^{
+        log_user("[SNIFF] Preparing SpringBoard channel (%s mode)…\n", deep ? "deep" : "fast");
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            if (!settings_try_claim_actions_lock("Animation Sniffer",
+                                                 "[SNIFF] Another action is already running.")) {
+                settings_post_actions_complete_async(NO, @"Another action is already running.");
+                return;
+            }
+            BOOL ok = NO;
+            NSString *summary = nil;
+            @try {
+                if (!settings_ensure_kexploit_for_read()) {
+                    summary = @"Kernel access unavailable.";
+                    log_user("[SNIFF] Failed: kernel access unavailable.\n");
+                } else {
+                    @synchronized (settings_rc_lock()) {
+                        if (!settings_ensure_springboard_remote_call_locked()) {
+                            summary = @"Could not open SpringBoard channel.";
+                            log_user("[SNIFF] Failed: SpringBoard channel unavailable.\n");
+                        } else {
+                            @try {
+                                ok = anim_sniffer_run_in_session(deep, &summary);
+                            } @finally {
+                                settings_close_springboard_session_locked("Animation Sniffer done");
+                            }
+                        }
+                    }
+                }
+            } @finally {
+                settings_release_actions_lock();
+            }
+            settings_post_actions_complete_async(ok, summary ?: (ok ? @"Sniff complete." : @"Sniff failed."));
+        });
+    }];
+}
+
+- (void)runAnimSnifferDeep:(BOOL)deep
+{
+    __weak typeof(self) weakSelf = self;
+    settings_ensure_explicit_krw_async(self, @"Animation Sniffer", ^(BOOL ready) {
+        if (ready) [weakSelf performAnimSnifferDeep:deep];
+    });
+}
+
 - (void)runLockScreenDurationRead
 {
     settings_show_activity_progress(@"Lock Screen Duration", @"Reading the current value…", 60.0);
@@ -17082,6 +17153,23 @@ static NSUInteger settings_tab_index_for_title(UITabBarController *tab, NSString
     ];
 }
 
+- (NSArray<NSDictionary *> *)animSnifferRows
+{
+    return @[
+        @{ @"kind": @"button", @"action": @"anim-sniff-fast",
+           @"requiresKRW": @YES,
+           @"title": @"Run Fast Sniff",
+           @"subtitle": @"Read-only dump of live animation domains, PTSettings ivars, and core zoom/glass methods." },
+        @{ @"kind": @"button", @"action": @"anim-sniff-deep",
+           @"requiresKRW": @YES,
+           @"title": @"Run Deep Sniff (Class Scan)",
+           @"subtitle": @"Same as Fast, plus scans SpringBoard, SpringBoardHome, and SpringBoardFoundation classes." },
+        @{ @"kind": @"button", @"action": @"anim-sniff-share",
+           @"title": @"Share Last Dump",
+           @"subtitle": @"Export Documents/sb_anim_sniff.txt via AirDrop or Files." },
+    ];
+}
+
 - (NSArray<NSDictionary *> *)dragCoefficientRows
 {
     return @[
@@ -17719,6 +17807,7 @@ static const NSInteger kPasscodePreviewRow = 1;
         case SectionSBC:       return self.sbcRows;
         case SectionDarkSwordTweaks: return self.darkSwordTweakRows;
         case SectionDragCoefficient: return self.dragCoefficientRows;
+        case SectionAnimSniffer:     return self.animSnifferRows;
         case SectionLayoutExtras: return self.layoutExtrasRows;
         case SectionLockScreenDuration: return self.lockScreenDurationRows;
         case SectionOTA:       return self.otaRows;
@@ -17781,6 +17870,7 @@ static const NSInteger kPasscodePreviewRow = 1;
         @{ @"title": @"RepoTweaks",         @"icon": @"tray.and.arrow.down.fill",            @"color": [UIColor systemBlueColor],   @"section": @(SectionRepoTweaks) },
         @{ @"title": @"Powercuff",          @"icon": @"bolt.slash.fill",                     @"color": [UIColor systemOrangeColor], @"section": @(SectionPowercuff) },
         @{ @"title": @"Drag Coefficient",   @"icon": @"dial.medium.fill",                    @"color": [UIColor systemIndigoColor], @"section": @(SectionDragCoefficient) },
+        @{ @"title": @"Animation Sniffer",  @"icon": @"waveform.path.ecg",                   @"color": [UIColor systemTealColor],   @"section": @(SectionAnimSniffer) },
         @{ @"title": @"Home Layout Extras", @"icon": @"square.dashed.inset.filled",          @"color": [UIColor systemPurpleColor], @"section": @(SectionLayoutExtras) },
         @{ @"title": @"Lock Screen Duration", @"icon": @"lock.rectangle.on.rectangle",       @"color": [UIColor systemIndigoColor], @"section": @(SectionLockScreenDuration) },
         @{ @"title": @"Automation Banners", @"icon": @"bell.slash.fill",      @"color": [UIColor systemOrangeColor], @"section": @(SectionAutomationBanners) },
@@ -18056,6 +18146,9 @@ static BOOL settings_is_mte_hidden_tool(NSDictionary *row)
     }
     if (s == SectionDragCoefficient) {
         return @"Overrides _UIAnimationDragCoefficient in SpringBoard. Type the raw coefficient: 1.00 = stock, 0.50 = 2× faster, 0.25 = 4× faster, minimum 0.01. Originally from kolbicz/DarkSword-Tweaks.";
+    }
+    if (s == SectionAnimSniffer) {
+        return @"Read-only SpringBoard runtime inspector. Dumps live animation settings, ivar values, and matching methods to Documents/sb_anim_sniff.txt without modifying SpringBoard.";
     }
     if (s == SectionLockScreenDuration) {
         return @"Extends the lock screen's own dim-then-sleep timer (separate from Settings > Auto-Lock) so you get more time to read notifications. Type the exact seconds, then tap Apply — it writes the SpringBoard preference SBMinimumLockscreenIdleTime (a global floor) and offers a respring to apply it. Like OTA Updates it is a manual action; the value persists across respring and reboot. Tap Remove to restore stock. Run the chain at least once first so kernel access is active.";
@@ -22729,6 +22822,26 @@ void cyanide_present_contact(UIViewController *host)
         indexPath.section == SectionLiquidGlass) {
         NSArray<NSDictionary *> *rows = [self rowsForSection:indexPath.section];
         if (indexPath.row < (NSInteger)rows.count) [self runSwitchAction:rows[indexPath.row][@"action"]];
+        return;
+    }
+
+    if (indexPath.section == SectionAnimSniffer) {
+        NSArray<NSDictionary *> *rows = [self rowsForSection:SectionAnimSniffer];
+        if (indexPath.row < (NSInteger)rows.count) {
+            NSString *action = rows[indexPath.row][@"action"];
+            if ([action isEqualToString:@"anim-sniff-fast"]) {
+                [self runAnimSnifferDeep:NO];
+                return;
+            }
+            if ([action isEqualToString:@"anim-sniff-deep"]) {
+                [self runAnimSnifferDeep:YES];
+                return;
+            }
+            if ([action isEqualToString:@"anim-sniff-share"]) {
+                [self shareLastAnimSnifferDump];
+                return;
+            }
+        }
         return;
     }
 
