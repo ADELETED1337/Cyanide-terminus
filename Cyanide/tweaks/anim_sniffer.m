@@ -19,9 +19,9 @@
 #import <stdio.h>
 
 static const size_t kScratchSize = 512;
-static const int kMaxDepth = 3;
-static const int kMaxVisited = 64;
-static const int kMaxIvarsPerClass = 120;
+static const int kMaxDepth = 4;
+static const int kMaxVisited = 220;
+static const int kMaxIvarsPerClass = 260;
 static const int kMaxMethodsFast = 180;
 static const int kMaxMethodsDeep = 350;
 static const int kMaxClassesPerImage = 2000;
@@ -49,11 +49,13 @@ static NSString *sn_sysctl_str(const char *name)
 
 static bool sn_plausible_heap_obj(uint64_t ptr)
 {
-    // Filter out nil, small ints, tagged pointers (bit 63 or low bit set),
-    // and non-aligned pointers before calling object_getClass remotely.
-    if (ptr < 0x100000000ULL) return false;
-    if ((ptr & 0xFFFF000000000000ULL) != 0) return false;
-    if ((ptr & 0x7ULL) != 0) return false;
+    // A19 Pro userland MTE logical tags occupy bits 59:56 (0x00..0x0f).
+    // Clear only that nibble for the range/alignment check while keeping the
+    // full tagged pointer intact for dereferences and ObjC runtime calls.
+    uint64_t untagged = ptr & 0xF0FFFFFFFFFFFFFFULL;
+    if (untagged < 0x100000000ULL) return false;
+    if ((untagged & 0xFFFF000000000000ULL) != 0) return false;
+    if ((untagged & 0x7ULL) != 0) return false;
     return true;
 }
 
@@ -200,11 +202,27 @@ static void sn_format_scalar(uint64_t addr, const char *type, NSMutableString *o
 static bool sn_is_interesting_child_class(const char *clsName)
 {
     if (!clsName || !clsName[0]) return false;
-    // Skip foundation containers and common leaf classes.
+    // Skip foundation containers, unrelated editors, and noisy leaf classes.
     if (strncmp(clsName, "NS", 2) == 0 ||
         strncmp(clsName, "__NS", 4) == 0 ||
         strncmp(clsName, "CF", 2) == 0 ||
-        strncmp(clsName, "OS_", 3) == 0) {
+        strncmp(clsName, "OS_", 3) == 0 ||
+        strstr(clsName, "FrameRate") != NULL ||
+        strstr(clsName, "PullToSearch") != NULL ||
+        strstr(clsName, "Widget") != NULL ||
+        strstr(clsName, "Editing") != NULL ||
+        strstr(clsName, "Resizing") != NULL ||
+        strstr(clsName, "AppLibrary") != NULL ||
+        strstr(clsName, "Legibility") != NULL ||
+        strstr(clsName, "LibraryPod") != NULL ||
+        strstr(clsName, "LibraryWave") != NULL ||
+        strstr(clsName, "LibraryIndicator") != NULL ||
+        strstr(clsName, "SystemAperture") != NULL ||
+        strstr(clsName, "Windowing") != NULL ||
+        strstr(clsName, "FloatingSwitcher") != NULL ||
+        strstr(clsName, "CenterWindow") != NULL ||
+        strstr(clsName, "SceneRelevancy") != NULL ||
+        strstr(clsName, "DashBoard") != NULL) {
         return false;
     }
     return strstr(clsName, "Settings") != NULL ||
@@ -214,7 +232,9 @@ static bool sn_is_interesting_child_class(const char *clsName)
            strstr(clsName, "Switcher") != NULL ||
            strstr(clsName, "Glass") != NULL ||
            strstr(clsName, "Solarium") != NULL ||
-           strstr(clsName, "Crossfade") != NULL;
+           strstr(clsName, "Crossfade") != NULL ||
+           strstr(clsName, "Launch") != NULL ||
+           strstr(clsName, "Suspend") != NULL;
 }
 
 static void sn_dump_class_ivars(SniffCtx *ctx,
@@ -320,11 +340,39 @@ static void sn_dump_class_ivars(SniffCtx *ctx,
 
                 if (recurseSettings && childObj && depth < kMaxDepth &&
                     sn_is_interesting_child_class(childClsName)) {
-                    ctx->calls++;
-                    uint64_t childCls = r_dlsym_call(R_TIMEOUT, "object_getClass", childObj, 0, 0, 0, 0, 0, 0, 0);
-                    if (r_last_call_ok() && r_is_objc_ptr(childCls)) {
-                        sn_dump_class_ivars(ctx, childCls, childObj, depth + 1,
-                                            visited, dumpedClasses, out, true);
+                    // Skip unrelated switcher sub-animations to keep the dump fast and focused.
+                    bool skipByName =
+                        strstr(name, "splitView") != NULL ||
+                        strstr(name, "SplitView") != NULL ||
+                        strstr(name, "swapAppSides") != NULL ||
+                        strstr(name, "alertCardified") != NULL ||
+                        strstr(name, "alertBar") != NULL ||
+                        strstr(name, "siriSwipe") != NULL ||
+                        strstr(name, "reopenButton") != NULL ||
+                        strstr(name, "bannerUnfurl") != NULL ||
+                        strstr(name, "continuityBanner") != NULL ||
+                        strstr(name, "slideOver") != NULL ||
+                        strstr(name, "SlideOver") != NULL ||
+                        strstr(name, "fullScreenToPeek") != NULL ||
+                        strstr(name, "arcSwipe") != NULL ||
+                        strstr(name, "stackedSwitcher") != NULL ||
+                        strstr(name, "SmallWidget") != NULL ||
+                        strstr(name, "MediumWidget") != NULL ||
+                        strstr(name, "LargeWidget") != NULL ||
+                        strstr(name, "folder") != NULL ||
+                        strstr(name, "Folder") != NULL ||
+                        strstr(name, "library") != NULL ||
+                        strstr(name, "Library") != NULL ||
+                        strstr(name, "unlock") != NULL ||
+                        strstr(name, "reducedMotion") != NULL ||
+                        strstr(name, "ReduceMotion") != NULL;
+                    if (!skipByName) {
+                        ctx->calls++;
+                        uint64_t childCls = r_dlsym_call(R_TIMEOUT, "object_getClass", childObj, 0, 0, 0, 0, 0, 0, 0);
+                        if (r_last_call_ok() && r_is_objc_ptr(childCls)) {
+                            sn_dump_class_ivars(ctx, childCls, childObj, depth + 1,
+                                                visited, dumpedClasses, out, true);
+                        }
                     }
                 }
             }
@@ -508,14 +556,10 @@ bool anim_sniffer_run_in_session(bool deepScan, NSString **outSummary)
     log_user("[SNIFF] Starting %s read-only SpringBoard animation dump...\n",
              deepScan ? "deep" : "fast");
 
-    // 1. Live PTSettings / Domain trees.
+    // 1. Live PTSettings / Domain trees (the two key iOS 27 domains).
     static const char *const kDomains[] = {
         "SBHHomeScreenDomain",
         "SBAppSwitcherDomain",
-        "SBHomeScreenDomain",
-        "SBRootSettings",
-        "SBFMotionDomain",
-        "SBLockScreenDomain",
         NULL,
     };
     [out appendString:@"\n## 1. LIVE DOMAIN / ROOT SETTINGS\n"];
@@ -577,34 +621,28 @@ bool anim_sniffer_run_in_session(bool deepScan, NSString **outSummary)
         bool scanMethodsInFast;
     } ClassEntry;
     static const ClassEntry kClasses[] = {
-        { "SBIconAnimationRootSettings",      true  },
-        { "SBHIconAnimationRootSettings",     true  },
-        { "SBHHomeScreenSettings",            true  },
-        { "SBHRootFolderSettings",            false },
-        { "SBHIconZoomSettings",              false },
-        { "SBIconZoomSettings",               false },
-        { "SBHScaleZoomSettings",             false },
-        { "SBHCenterZoomSettings",            false },
-        { "SBHCrossfadeZoomSettings",         false },
-        { "SBHFolderZoomSettings",            false },
-        { "SBAppSwitcherSettings",            false },
-        { "SBFluidSwitcherAnimationSettings", true  },
-        { "SBFFluidBehaviorSettings",         false },
-        { "SBIconZoomAnimator",               true  },
-        { "SBScaleIconZoomAnimator",          true  },
-        { "SBCrossfadeIconZoomAnimator",      true  },
-        { "SBCenterAppIconZoomAnimator",      true  },
-        { "SBHIconZoomAnimator",              false },
-        { "SBCoverSheetIconFlyInAnimator",    true  },
-        { "SBIconView",                       true  },
-        { "SBHIconImageView",                 false },
-        { "SBDockView",                       false },
-        { "SBFluidSwitcherViewController",    false },
-        { "SBFluidSwitcherItemContainer",     false },
-        { "SBWallpaperEffectView",            false },
-        { "SBHWallpaperEffectView",           false },
-        { "MTMaterialView",                   false },
-        { "MTMaterialLayer",                  false },
+        { "SBHCrossfadeAppLaunchSettings",           true  },
+        { "SBHCrossfadeAppSuspendSettings",          true  },
+        { "SBHCrossfadeAcceleratedAppSuspendSettings", true },
+        { "SBHCrossfadeAppTransitionSettings",       true  },
+        { "SBHCenterAppLaunchSettings",              true  },
+        { "SBHCenterAppZoomSettings",                true  },
+        { "SBHIconAnimationRootSettings",            false },
+        { "SBHScaleZoomSettings",                    false },
+        { "SBHCenterZoomSettings",                   false },
+        { "SBHCrossfadeZoomSettings",                false },
+        { "SBFluidSwitcherAnimationSettings",        false },
+        { "SBFFluidBehaviorSettings",                false },
+        { "SBFullScreenToHomeIconZoomSwitcherModifier", true },
+        { "SBHomeToFullScreenCenterZoomSwitcherModifier", true },
+        { "SBFullScreenToHomeCenterZoomDownSwitcherModifier", true },
+        { "SBViewMorphAnimator",                     true  },
+        { "SBAppSwitcherPageView",                   true  },
+        { "SBFluidSwitcherIconOverlayView",          true  },
+        { "SBHMultiplexingWrapperGlassBackgroundView", true },
+        { "SBApplicationBlurContentViewBackdropSettings", true },
+        { "SBHomeScreenBackdropView",                true  },
+        { "SBFWallpaperParallaxSettings",            true  },
         { NULL, false },
     };
 
