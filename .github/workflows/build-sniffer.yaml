@@ -43,7 +43,7 @@ jobs:
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Cyanide-Beta5-iOS18Anim-v1
+          name: Cyanide-Beta5-iOS18Anim-v2
           path: build/Cyanide-*.ipa
           if-no-files-found: error
           retention-days: 14
@@ -53,11 +53,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           IPA=$(ls build/Cyanide-*.ipa | head -n 1)
-          TAG="beta-5-ios18-anim-v1"
+          TAG="beta-5-ios18-anim-v2"
           gh release delete "$TAG" --yes 2>/dev/null || true
-          git tag -fa "$TAG" -m "Cyanide Beta 5 + iOS 18 App Animations v1"
+          git tag -fa "$TAG" -m "Cyanide Beta 5 + iOS 18 App Animations v2 (IPSW diff-backed)"
           git push origin "$TAG" --force
           gh release create "$TAG" "$IPA" \
-            --title "Cyanide Beta 5 (2.0.7) + iOS 18 App Animations v1" \
-            --notes "Upstream kolbicz/Cyanide-terminus Beta 5 (06e5052) + RAM-only App Animations (iOS 18) tweaker + read-only Animation Sniffer (Settings -> Tweaks -> App Animations (iOS 18))." \
+            --title "Cyanide Beta 5 (2.0.7) + iOS 18 App Animations v2" \
+            --notes "Backed by exact iOS 18.5 (22F76) vs iOS 27.0.1 (24A446) SpringBoard binary diff. Kills Genie warp + pill corners + glass highlight and restores exact 18.5 wallpaperScale (1.20), homeScreenOpacitySettings (0.601/0.444), and launch curves (1.100/0.300 & 1.100/0.340)." \
             --prerelease

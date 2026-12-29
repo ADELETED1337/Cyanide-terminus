@@ -2,8 +2,8 @@
 //  ios18_anim.m
 //  Cyanide
 //
-//  RAM-only SpringBoard app open/close animation tweaker targeting iOS 18-style
-//  motion, blur settling, wallpaper zoom, and corner rounding on iOS 27.
+//  RAM-only SpringBoard app open/close animation tweaker backed by exact
+//  binary diffs between iOS 18.5 (22F76) and iOS 27.0.1 (24A446).
 //
 
 #import "ios18_anim.h"
@@ -23,49 +23,62 @@ static const size_t kI18ScratchSize = 256;
 void ios18_anim_preset_ios18(IOS18AnimConfig *out)
 {
     if (!out) return;
+    // Kill iOS 27 Genie mesh warp, pill corners (min(w,h)*0.5), and glass highlight.
+    out->disableGenieEffect          = true;
+    out->disableGeniePillCorners     = true;
     out->disableGlassHighlight       = true;
     out->disableRoundCornersSwipeUp  = true;
-    out->disableMorphWithZoom        = true;
+    out->disableMorphWithZoom        = false; // _morphWithZoom is YES in 18.5 too
 
-    out->wallpaperScaleInApp         = 1.10;
-    out->wallpaperScaleResponse      = 0.360;
-    out->wallpaperScaleDamping       = 1.000;
-
-    out->backdropBlurResponse        = 0.220;
-    out->backdropBlurDamping         = 1.000;
-    out->homeScreenBlurInApp         = 0.500;
-    out->centerZoomInitialBlur       = 10.0;
-    out->iconFadeInResponse          = 0.240;
-
-    out->genieCenterRowResponse      = 0.336;
-    out->genieEdgeRowResponse        = 0.336;
+    // Exact iOS 18.5 (22F76) values that changed in iOS 27.0.1 (24A446):
+    out->wallpaperScaleInApp         = 1.20;
+    out->homeScreenOpacityDamping    = 0.601;
+    out->homeScreenOpacityResponse   = 0.444;
+    out->genieCenterRowDamping       = 1.100; // matches homeGestureCenterRowZoomUpSettings
+    out->genieCenterRowResponse      = 0.300;
+    out->genieEdgeRowDamping         = 1.100; // matches homeGestureEdgeRowZoomUpSettings
+    out->genieEdgeRowResponse        = 0.340;
     out->genieCornerToAppDelay       = 0.000;
     out->genieCornerToHomeDelay      = 0.000;
-    out->appToSwitcherCornerResponse = 0.200;
+
+    // Verified IDENTICAL between iOS 18.5 and iOS 27.0.1 (kept tunable):
+    out->wallpaperScaleResponse      = 0.750;
+    out->wallpaperScaleDamping       = 1.300;
+    out->backdropBlurResponse        = 0.574;
+    out->backdropBlurDamping         = 0.776;
+    out->homeScreenBlurInApp         = 1.000;
+    out->centerZoomInitialBlur       = 44.0;
+    out->appToSwitcherCornerResponse = 0.531;
+    out->iconFadeInResponse          = 0.500;
 }
 
 void ios18_anim_preset_stock(IOS18AnimConfig *out)
 {
     if (!out) return;
+    out->disableGenieEffect          = false;
+    out->disableGeniePillCorners     = false;
     out->disableGlassHighlight       = false;
     out->disableRoundCornersSwipeUp  = false;
     out->disableMorphWithZoom        = false;
 
     out->wallpaperScaleInApp         = 1.00;
+    out->homeScreenOpacityDamping    = 1.000;
+    out->homeScreenOpacityResponse   = 0.230;
+    out->genieCenterRowDamping       = 1.000;
+    out->genieCenterRowResponse      = 0.240;
+    out->genieEdgeRowDamping         = 1.000;
+    out->genieEdgeRowResponse        = 0.240;
+    out->genieCornerToAppDelay       = 0.060;
+    out->genieCornerToHomeDelay      = 0.120;
+
     out->wallpaperScaleResponse      = 0.750;
     out->wallpaperScaleDamping       = 1.300;
-
     out->backdropBlurResponse        = 0.574;
     out->backdropBlurDamping         = 0.776;
     out->homeScreenBlurInApp         = 1.000;
     out->centerZoomInitialBlur       = 44.0;
-    out->iconFadeInResponse          = 0.500;
-
-    out->genieCenterRowResponse      = 0.240;
-    out->genieEdgeRowResponse        = 0.240;
-    out->genieCornerToAppDelay       = 0.060;
-    out->genieCornerToHomeDelay      = 0.120;
     out->appToSwitcherCornerResponse = 0.531;
+    out->iconFadeInResponse          = 0.500;
 }
 
 NSString *ios18_anim_journal_path(void)
@@ -93,8 +106,6 @@ static uint64_t i18_untag(uint64_t ptr)
 
 static bool i18_plausible_heap_obj(uint64_t ptr)
 {
-    // Preserve bits 59:56 (A19 Pro userland MTE tag) when dereferencing,
-    // clearing them only for range/alignment validation.
     uint64_t untagged = i18_untag(ptr);
     if (untagged < 0x100000000ULL) return false;
     if ((untagged & 0xFFFF000000000000ULL) != 0) return false;
@@ -304,9 +315,7 @@ static bool i18_save_journal(NSDictionary *journal)
         return false;
     }
     BOOL ok = [data writeToFile:path atomically:YES];
-    if (!ok) {
-        log_user("[I18ANIM] WARN journal write failed\n");
-    }
+    if (!ok) log_user("[I18ANIM] WARN journal write failed\n");
     return ok;
 }
 
@@ -457,11 +466,26 @@ static void i18_set_bool(I18Ctx *ctx,
     ctx->written++;
 }
 
-static void i18_set_bool_method_false(I18Ctx *ctx,
-                                      NSMutableDictionary *journal,
-                                      const char *className,
-                                      const char *selName,
-                                      bool forceFalse)
+static uint64_t i18_method_imp(const char *className, const char *selName)
+{
+    uint64_t cls = r_class(className);
+    uint64_t sel = r_sel(selName);
+    if (!r_is_objc_ptr(cls) || !sel) return 0;
+    uint64_t m = r_dlsym_call(R_TIMEOUT, "class_getInstanceMethod",
+                              cls, sel, 0, 0, 0, 0, 0, 0);
+    if (!r_last_call_ok() || !m) return 0;
+    uint64_t imp = r_dlsym_call(R_TIMEOUT, "method_getImplementation",
+                                m, 0, 0, 0, 0, 0, 0, 0);
+    return (r_last_call_ok() && imp) ? imp : 0;
+}
+
+static void i18_swap_method_imp(I18Ctx *ctx,
+                                NSMutableDictionary *journal,
+                                const char *className,
+                                const char *selName,
+                                uint64_t targetIMP,
+                                bool enableHook,
+                                const char *desc)
 {
     NSString *nsKey = [NSString stringWithFormat:@"%s.%s", className, selName];
     NSMutableDictionary *methods = journal[@"methods"];
@@ -489,7 +513,7 @@ static void i18_set_bool_method_false(I18Ctx *ctx,
         return;
     }
 
-    if (!forceFalse) {
+    if (!enableHook) {
         if (!existing) {
             ctx->unchanged++;
             log_user("[I18ANIM] OK   hook %s (stock)\n", nsKey.UTF8String);
@@ -511,34 +535,24 @@ static void i18_set_bool_method_false(I18Ctx *ctx,
             ctx->written++;
         } else {
             ctx->unchanged++;
-            log_user("[I18ANIM] OK   hook %s (already changed/stock)\n", nsKey.UTF8String);
+            log_user("[I18ANIM] OK   hook %s (already stock/changed)\n", nsKey.UTF8String);
         }
         return;
     }
 
-    uint64_t NSObjectCls = r_class("NSObject");
-    uint64_t falseSel = r_sel("isProxy");
-    uint64_t falseMethod = (r_is_objc_ptr(NSObjectCls) && falseSel)
-        ? r_dlsym_call(R_TIMEOUT, "class_getInstanceMethod",
-                       NSObjectCls, falseSel, 0, 0, 0, 0, 0, 0)
-        : 0;
-    uint64_t falseIMP = falseMethod
-        ? r_dlsym_call(R_TIMEOUT, "method_getImplementation",
-                       falseMethod, 0, 0, 0, 0, 0, 0, 0)
-        : 0;
-    if (!falseIMP) {
-        log_user("[I18ANIM] SKIP hook %s (NSObject.isProxy IMP unavailable)\n", nsKey.UTF8String);
+    if (!targetIMP) {
+        log_user("[I18ANIM] SKIP hook %s (target IMP unavailable)\n", nsKey.UTF8String);
         ctx->failed++;
         return;
     }
-    if (curIMP == falseIMP) {
-        log_user("[I18ANIM] OK   hook %s -> NO (already hooked)\n", nsKey.UTF8String);
+    if (curIMP == targetIMP) {
+        log_user("[I18ANIM] OK   hook %s -> %s (already hooked)\n", nsKey.UTF8String, desc);
         ctx->unchanged++;
         return;
     }
 
     uint64_t oldIMP = r_dlsym_call(R_TIMEOUT, "method_setImplementation",
-                                   method, falseIMP, 0, 0, 0, 0, 0, 0);
+                                   method, targetIMP, 0, 0, 0, 0, 0, 0);
     if (!r_last_call_ok() || !oldIMP) {
         log_user("[I18ANIM] FAIL hook %s\n", nsKey.UTF8String);
         ctx->failed++;
@@ -550,11 +564,27 @@ static void i18_set_bool_method_false(I18Ctx *ctx,
         @"class": [NSString stringWithUTF8String:className],
         @"selector": [NSString stringWithUTF8String:selName],
         @"origIMP": i18_hex(origIMP),
-        @"patchedIMP": i18_hex(falseIMP),
+        @"patchedIMP": i18_hex(targetIMP),
     };
-    log_user("[I18ANIM] HOOK %s -> NO (origIMP 0x%llx)\n",
-             nsKey.UTF8String, (unsigned long long)origIMP);
+    log_user("[I18ANIM] HOOK %s -> %s (origIMP 0x%llx)\n",
+             nsKey.UTF8String, desc, (unsigned long long)origIMP);
     ctx->written++;
+}
+
+static uint64_t i18_super_method_imp(const char *className, const char *selName)
+{
+    uint64_t cls = r_class(className);
+    uint64_t sel = r_sel(selName);
+    if (!r_is_objc_ptr(cls) || !sel) return 0;
+    uint64_t sup = r_dlsym_call(R_TIMEOUT, "class_getSuperclass",
+                                cls, 0, 0, 0, 0, 0, 0, 0);
+    if (!r_last_call_ok() || !r_is_objc_ptr(sup)) return 0;
+    uint64_t m = r_dlsym_call(R_TIMEOUT, "class_getInstanceMethod",
+                              sup, sel, 0, 0, 0, 0, 0, 0);
+    if (!r_last_call_ok() || !m) return 0;
+    uint64_t imp = r_dlsym_call(R_TIMEOUT, "method_getImplementation",
+                                m, 0, 0, 0, 0, 0, 0, 0);
+    return (r_last_call_ok() && imp) ? imp : 0;
 }
 
 bool ios18_anim_apply_in_session(const IOS18AnimConfig *cfg, NSString **outSummary)
@@ -573,19 +603,23 @@ bool ios18_anim_apply_in_session(const IOS18AnimConfig *cfg, NSString **outSumma
     IOS18AnimConfig safe = *cfg;
     IOS18AnimConfig def;
     ios18_anim_preset_ios18(&def);
-    safe.wallpaperScaleInApp         = i18_clamp(safe.wallpaperScaleInApp,         1.00, 1.30, def.wallpaperScaleInApp);
+    safe.wallpaperScaleInApp         = i18_clamp(safe.wallpaperScaleInApp,         1.00, 1.35, def.wallpaperScaleInApp);
+    safe.homeScreenOpacityDamping    = i18_clamp(safe.homeScreenOpacityDamping,    0.30, 2.00, def.homeScreenOpacityDamping);
+    safe.homeScreenOpacityResponse   = i18_clamp(safe.homeScreenOpacityResponse,   0.05, 1.50, def.homeScreenOpacityResponse);
+    safe.genieCenterRowDamping       = i18_clamp(safe.genieCenterRowDamping,       0.30, 2.00, def.genieCenterRowDamping);
+    safe.genieCenterRowResponse      = i18_clamp(safe.genieCenterRowResponse,      0.05, 1.00, def.genieCenterRowResponse);
+    safe.genieEdgeRowDamping         = i18_clamp(safe.genieEdgeRowDamping,         0.30, 2.00, def.genieEdgeRowDamping);
+    safe.genieEdgeRowResponse        = i18_clamp(safe.genieEdgeRowResponse,        0.05, 1.00, def.genieEdgeRowResponse);
+    safe.genieCornerToAppDelay       = i18_clamp(safe.genieCornerToAppDelay,       0.00, 0.50, def.genieCornerToAppDelay);
+    safe.genieCornerToHomeDelay      = i18_clamp(safe.genieCornerToHomeDelay,      0.00, 0.50, def.genieCornerToHomeDelay);
     safe.wallpaperScaleResponse      = i18_clamp(safe.wallpaperScaleResponse,      0.05, 1.50, def.wallpaperScaleResponse);
     safe.wallpaperScaleDamping       = i18_clamp(safe.wallpaperScaleDamping,       0.30, 2.00, def.wallpaperScaleDamping);
     safe.backdropBlurResponse        = i18_clamp(safe.backdropBlurResponse,        0.05, 1.50, def.backdropBlurResponse);
     safe.backdropBlurDamping         = i18_clamp(safe.backdropBlurDamping,         0.30, 2.00, def.backdropBlurDamping);
     safe.homeScreenBlurInApp         = i18_clamp(safe.homeScreenBlurInApp,         0.00, 1.50, def.homeScreenBlurInApp);
     safe.centerZoomInitialBlur       = i18_clamp(safe.centerZoomInitialBlur,       0.0,  80.0, def.centerZoomInitialBlur);
-    safe.iconFadeInResponse          = i18_clamp(safe.iconFadeInResponse,          0.05, 1.20, def.iconFadeInResponse);
-    safe.genieCenterRowResponse      = i18_clamp(safe.genieCenterRowResponse,      0.05, 1.00, def.genieCenterRowResponse);
-    safe.genieEdgeRowResponse        = i18_clamp(safe.genieEdgeRowResponse,        0.05, 1.00, def.genieEdgeRowResponse);
-    safe.genieCornerToAppDelay       = i18_clamp(safe.genieCornerToAppDelay,       0.00, 0.50, def.genieCornerToAppDelay);
-    safe.genieCornerToHomeDelay      = i18_clamp(safe.genieCornerToHomeDelay,      0.00, 0.50, def.genieCornerToHomeDelay);
     safe.appToSwitcherCornerResponse = i18_clamp(safe.appToSwitcherCornerResponse, 0.05, 1.20, def.appToSwitcherCornerResponse);
+    safe.iconFadeInResponse          = i18_clamp(safe.iconFadeInResponse,          0.05, 1.20, def.iconFadeInResponse);
 
     I18Ctx ctx = {0};
     ctx.scratch = r_dlsym_call(R_TIMEOUT, "malloc", kI18ScratchSize, 0, 0, 0, 0, 0, 0, 0);
@@ -597,7 +631,7 @@ bool ios18_anim_apply_in_session(const IOS18AnimConfig *cfg, NSString **outSumma
 
     NSString *bootUUID = i18_boot_uuid();
     NSMutableDictionary *journal = i18_load_journal(pid, bootUUID);
-    log_user("[I18ANIM] Applying iOS 18 animations (SB pid=%d)...\n", pid);
+    log_user("[I18ANIM] Applying iOS 18.5-backed animations v2 (SB pid=%d)...\n", pid);
 
     // 1. SBAppSwitcherDomain -> SBAppSwitcherSettings -> SBFluidSwitcherAnimationSettings
     uint64_t switcherRoot = i18_domain_root("SBAppSwitcherDomain");
@@ -619,6 +653,36 @@ bool ios18_anim_apply_in_session(const IOS18AnimConfig *cfg, NSString **outSumma
             i18_set_double(&ctx, journal, "anim.genieCornerToHomeDelay",
                            anim, "_genieCornerRadiusToHomeResetDelay", safe.genieCornerToHomeDelay);
 
+            uint64_t hsOpacity = i18_read_child_obj(&ctx, anim, "_homeScreenOpacitySettings");
+            if (hsOpacity) {
+                i18_set_double(&ctx, journal, "homeOpacity.dampingRatio",
+                               hsOpacity, "_dampingRatio", safe.homeScreenOpacityDamping);
+                i18_set_double(&ctx, journal, "homeOpacity.response",
+                               hsOpacity, "_response", safe.homeScreenOpacityResponse);
+            } else {
+                ctx.failed += 2;
+            }
+
+            uint64_t genieCenter = i18_read_child_obj(&ctx, anim, "_genieFullScreenCenterRowZoomUpSettings");
+            if (genieCenter) {
+                i18_set_double(&ctx, journal, "genieCenter.dampingRatio",
+                               genieCenter, "_dampingRatio", safe.genieCenterRowDamping);
+                i18_set_double(&ctx, journal, "genieCenter.response",
+                               genieCenter, "_response", safe.genieCenterRowResponse);
+            } else {
+                ctx.failed += 2;
+            }
+
+            uint64_t genieEdge = i18_read_child_obj(&ctx, anim, "_genieFullScreenEdgeRowZoomUpSettings");
+            if (genieEdge) {
+                i18_set_double(&ctx, journal, "genieEdge.dampingRatio",
+                               genieEdge, "_dampingRatio", safe.genieEdgeRowDamping);
+                i18_set_double(&ctx, journal, "genieEdge.response",
+                               genieEdge, "_response", safe.genieEdgeRowResponse);
+            } else {
+                ctx.failed += 2;
+            }
+
             uint64_t wpScale = i18_read_child_obj(&ctx, anim, "_wallpaperScaleSettings");
             if (wpScale) {
                 i18_set_double(&ctx, journal, "wpScale.response",
@@ -639,22 +703,6 @@ bool ios18_anim_apply_in_session(const IOS18AnimConfig *cfg, NSString **outSumma
                 ctx.failed += 2;
             }
 
-            uint64_t genieCenter = i18_read_child_obj(&ctx, anim, "_genieFullScreenCenterRowZoomUpSettings");
-            if (genieCenter) {
-                i18_set_double(&ctx, journal, "genieCenter.response",
-                               genieCenter, "_response", safe.genieCenterRowResponse);
-            } else {
-                ctx.failed++;
-            }
-
-            uint64_t genieEdge = i18_read_child_obj(&ctx, anim, "_genieFullScreenEdgeRowZoomUpSettings");
-            if (genieEdge) {
-                i18_set_double(&ctx, journal, "genieEdge.response",
-                               genieEdge, "_response", safe.genieEdgeRowResponse);
-            } else {
-                ctx.failed++;
-            }
-
             uint64_t cornerSw = i18_read_child_obj(&ctx, anim, "_appToSwitcherCornerRadiusSettings");
             if (cornerSw) {
                 i18_set_double(&ctx, journal, "appToSwitcherCorner.response",
@@ -671,10 +719,10 @@ bool ios18_anim_apply_in_session(const IOS18AnimConfig *cfg, NSString **outSumma
                 ctx.failed++;
             }
         } else {
-            ctx.failed += 13;
+            ctx.failed += 17;
         }
     } else {
-        ctx.failed += 14;
+        ctx.failed += 18;
     }
 
     // 2. SBHHomeScreenDomain -> SBHIconAnimationRootSettings -> SBHCrossfadeAcceleratedAppSuspendSettings
@@ -696,18 +744,35 @@ bool ios18_anim_apply_in_session(const IOS18AnimConfig *cfg, NSString **outSumma
         ctx.failed++;
     }
 
-    // 3. SBFullScreenToHomeIconZoomSwitcherModifier.supportsGlassHighlight
-    i18_set_bool_method_false(&ctx, journal,
-                              "SBFullScreenToHomeIconZoomSwitcherModifier",
-                              "supportsGlassHighlight",
-                              safe.disableGlassHighlight);
+    // 3. Objective-C method hooks to disable iOS 27 Genie warp, pill corners, and glass highlight.
+    uint64_t falseIMP = i18_method_imp("NSObject", "isProxy");
+    uint64_t nilIMP   = i18_method_imp("NSObject", "forwardingTargetForSelector:");
+    uint64_t superCornerIMP = i18_super_method_imp("SBFullScreenToHomeIconZoomSwitcherModifier",
+                                                   "cornerRadiiForIndex:");
+
+    i18_swap_method_imp(&ctx, journal,
+                        "SBFullScreenToHomeIconZoomSwitcherModifier",
+                        "genieAttributesForAppLayout:",
+                        nilIMP, safe.disableGenieEffect, "nil");
+    i18_swap_method_imp(&ctx, journal,
+                        "SBSwitcherGenieAttributes",
+                        "active",
+                        falseIMP, safe.disableGenieEffect, "NO");
+    i18_swap_method_imp(&ctx, journal,
+                        "SBFullScreenToHomeIconZoomSwitcherModifier",
+                        "supportsGlassHighlight",
+                        falseIMP, safe.disableGlassHighlight, "NO");
+    i18_swap_method_imp(&ctx, journal,
+                        "SBFullScreenToHomeIconZoomSwitcherModifier",
+                        "cornerRadiiForIndex:",
+                        superCornerIMP, safe.disableGeniePillCorners, "super");
 
     i18_save_journal(journal);
     r_free(ctx.scratch);
 
     BOOL ok = (ctx.written > 0 || ctx.unchanged > 0) && (ctx.failed == 0);
     NSString *summary = [NSString stringWithFormat:
-        @"Applied: %d written, %d already set, %d skipped/failed. Test opening/closing apps now (RAM-only).",
+        @"Applied v2: %d written, %d already set, %d skipped/failed. Test opening/closing apps now (RAM-only).",
         ctx.written, ctx.unchanged, ctx.failed];
     log_user("[I18ANIM] %s\n", summary.UTF8String);
     if (outSummary) *outSummary = summary;
