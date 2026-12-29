@@ -1,0 +1,59 @@
+name: Extract iOS 27.0.1 SpringBoard Animations (Fast)
+
+on:
+  push:
+    branches:
+      - anim-diff
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    name: Extract ios27_0_1_24A446
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@v4
+
+      - name: Install blacktop/ipsw
+        run: |
+          df -h
+          curl -fsSL https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz -o /tmp/ipsw.tar.gz
+          tar -xzf /tmp/ipsw.tar.gz -C /tmp ipsw
+          sudo mv /tmp/ipsw /usr/local/bin/ipsw
+          sudo chmod +x /usr/local/bin/ipsw
+          rm -f /tmp/ipsw.tar.gz
+          ipsw version
+
+      - name: Download IPSW (24A446)
+        run: |
+          curl -L --fail --retry 3 --silent --show-error -o fw.ipsw "https://updates.cdn-apple.com/2026FallFCS/8451c50e-8b6f-4f5c-94c2-81469528464e/iPhone18,1_27.0.1_24A446_Restore.ipsw"
+          ls -lh fw.ipsw
+
+      - name: Extract dyld_shared_cache (arm64e)
+        run: |
+          mkdir -p dsc_out
+          ipsw extract --dyld --dyld-arch arm64e -o dsc_out fw.ipsw
+          rm -f fw.ipsw
+          df -h
+
+      - name: Run FAST SpringBoard animation extraction
+        run: |
+          DSC=$(find dsc_out -type f -name 'dyld_shared_cache_arm64e' | head -n 1)
+          echo "Using DSC=$DSC"
+          python3 scripts/dump_sb_anims.py "$DSC" "report_ios27_0_1_24A446" "ios27_0_1_24A446"
+          ls -lh "report_ios27_0_1_24A446"
+          tar -czf "anim_report_ios27_0_1_24A446.tar.gz" "report_ios27_0_1_24A446"
+          ls -lh "anim_report_ios27_0_1_24A446.tar.gz"
+
+      - name: Upload text report artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anim-report-ios27_0_1_24A446
+          path: anim_report_ios27_0_1_24A446.tar.gz
+          if-no-files-found: error
+          retention-days: 7
